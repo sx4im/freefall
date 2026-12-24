@@ -1,0 +1,135 @@
+"""Live scroll (public #3026): "scroll down" scrolled the browser tab
+instead of the page, by 5 px, and still reported success."""
+
+import asyncio
+from contextlib import contextmanager
+from io import BytesIO
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+from PIL import Image
+
+from freefall.capture.ring import FrameRing
+from freefall.clock import SessionClock
+from freefall.config import Config
+from freefall.live.agent import LIVE_PROMPT, LiveAgent
+from freefall.live.fake import FakeLiveBackend
+from freefall.server.session import Session
+from freefall.types import Frame
+
+# The reporter's page: the tab shares its title with the web area.
+PAGE = [
+    dict(role="AXTab", title="dog leashes - Google Search", x=100, y=10, w=200, h=30),
+    dict(role="AXTextField", title="Address", value="google.com/search?q=dog+leashes", x=100, y=50, w=600, h=30),
+    dict(role="AXWebArea", title="dog leashes - Google Search", x=0, y=90, w=1280, h=700),
+    dict(role="AXButton", title="Jev result 1", id="result-1", x=907, y=612, w=90, h=16),
+]
+
+
+def _jpeg(w=1280, h=831):
+    buf = BytesIO()
+    Image.new("RGB", (w, h), "black").save(buf, "JPEG")
+    return buf.getvalue()
+
+
+def _session():
+    cfg = Config(provider="fake:scripted", decider="local", grounder="", live_provider="fake:fixture")
+    s = Session(cfg)
+    s.capabilities = {"ax.query"}
+    s.ring.push(Frame(_jpeg(), 1280, 831, s.clock.now()))
+
+    async def ax_query():
+        return PAGE
+
+    s.ax_query = ax_query
+    return s
+
+
+def test_prompt_teaches_bare_scroll_not_a_five_pixel_example():
+    assert "scroll down" in LIVE_PROMPT and "scroll up" in LIVE_PROMPT
+    assert "0 5" not in LIVE_PROMPT
+
+
+def test_bare_scroll_down_and_up_aim_at_the_page_centre():
+    async def run():
+        s = _session()
+        await s.live_start()
+        try:
+            a = s.live
+            assert await a._resolve_line("scroll down") == ("scroll 640 415 0 600", None)
+            assert await a._resolve_line("scroll up") == ("scroll 640 415 0 -600", None)
+            assert await a._resolve_line("- scroll down") == ("scroll 640 415 0 600", None)
+        finally:
+            await s.live_stop()
+
+    asyncio.run(run())
+
+
+def test_scroll_target_that_resolves_to_the_tab_or_a_field_is_redirected_to_the_page():
+    async def run():
+        s = _session()
+        await s.live_start()
+        try:
+            a = s.live
+            # "dog leashes page" matches the tab (same words as the page).
+            resolved, err = await a._resolve_line('scroll @"dog leashes page" 0 600')
+            assert err is None and resolved == "scroll 640 415 0 600"
+            resolved, err = await a._resolve_line('scroll @"address field" 0 600')
+            assert err is None and resolved == "scroll 640 415 0 600"
+            # A real page element keeps its own point.
+            resolved, err = await a._resolve_line('scroll @"Jev result 1" 0 600')
+            assert err is None and resolved == "scroll 952 620 0 600"
+        finally:
+            await s.live_stop()
+
+    asyncio.run(run())
+
+
+def _agent(mode, after):
+    """An agent whose scroll runs `after(ring)` instead of touching a screen."""
+    ring = FrameRing()
+    ring.push(Frame(b"", 1280, 831, 0.0))
+
+    async def live_act(lines):
+        after(ring)
+        return [lines[0] + " (ok)"]
+
+    @contextmanager
+    def live_turn():
+        yield True
+
+    session = SimpleNamespace(
+        ring=ring,
+        clock=SessionClock(),
+        live_act=live_act,
+        live_turn=live_turn,
+        mode=mode,
+        cfg=SimpleNamespace(app_response_timeout_s=0.05),
+    )
+    agent = LiveAgent(session, FakeLiveBackend(), None, None)
+    agent._resolve_line = AsyncMock(side_effect=lambda line: (line, None))
+    return agent
+
+
+def test_scroll_that_moves_the_screen_reports_success():
+    agent = _agent("drive", lambda ring: ring.push(Frame(b"", 1280, 831, 1.0, changed=True)))
+    result = asyncio.run(agent.tool_act(["scroll 640 415 0 600"]))
+    assert result["ok"] is True
+
+
+def test_scroll_that_moves_nothing_is_an_error_not_a_success():
+    agent = _agent("drive", lambda ring: ring.push(Frame(b"", 1280, 831, 1.0, changed=False)))
+    result = asyncio.run(agent.tool_act(["scroll 640 415 0 600"]))
+    assert result["ok"] is False and "nothing on screen moved" in result["error"]
+
+
+def test_scroll_with_no_new_frame_is_not_reported_as_done():
+    agent = _agent("drive", lambda ring: None)
+    result = asyncio.run(agent.tool_act(["scroll 640 415 0 600"]))
+    assert result["ok"] is False and "no new screen frame" in result["error"]
+
+
+def test_dry_run_scroll_is_not_checked_against_the_screen():
+    agent = _agent("dry-run", lambda ring: None)
+    result = asyncio.run(agent.tool_act(["scroll 640 415 0 600"]))
+    assert result["ok"] is True

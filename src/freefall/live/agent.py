@@ -31,7 +31,7 @@ from ..commands import POINTER, VERB_ALIASES, Command, Rejected, parse_line
 from ..decide.base import Question
 from ..types import Frame, ToolSpec
 from .base import PER_MINUTE, LiveBackend, LiveEvent, Usage
-from .resolve import Found, Resolver
+from .resolve import TEXT_ROLES, Found, Resolver
 
 LIVE_PROMPT = f"""You are Freefall, a voice and screen assistant on the user's {"Windows PC" if sys.platform == "win32" else "Mac"}. You hear the user live and see their screen as a video (about one frame per second; the newest frame is the current screen).
 
@@ -39,9 +39,10 @@ Act with tools as soon as the request is clear, even mid-sentence; harmless step
 
 Tools:
 - act(lines): run Freefall command lines in order, one per item:
-    click @"target"    double @"target"    move @"target"    scroll @"target" 0 5
+    click @"target"    double @"target"    move @"target"    scroll down    scroll up
     type "text"        press enter         press {"ctrl" if sys.platform == "win32" else "cmd"}+a       wait 300
   @"target" is a short description of a visible element ("search field", "Search button", "second result"); Freefall locates it. A ref from find (@t1) also works. Never write pixel coordinates.
+  scroll down / scroll up scrolls the page about 600 px. Use scroll @"target" 0 600 only for a specific pane or list; DY is in pixels, positive down.
   To fill a field: click @"the field", then type "text", then press enter if it should submit.
 - find(target): check whether an element exists and where; returns a ref like t1.
 - check(question): yes/no question about the current screen, answered by a fast verifier. Use it to confirm an outcome instead of guessing.
@@ -131,6 +132,15 @@ REF = re.compile(r'(?:(?<=^)|(?<=[\s(,]))@(?:"([^"]+)"|\'([^\']+)\'|(t\d+)\b)')
 # word right after it: `point "instruction"` is text and stays verbatim.
 REF_VERBS = POINTER | {"point"}
 RAW_TOLERANCE_PX = 16
+# A bare `scroll down` / `scroll up` aims at the page centre, this far
+# (public #3026: a named target can resolve to the browser tab, whose title
+# shares the page's words, and the old prompt example scrolled 5 px).
+SCROLL_PX = 600
+_SCROLL_BARE = re.compile(r"^(?:[-*•>]+\s*|\d+[.)]\s+|`+)?scroll\s+(down|up)$", re.I)
+# A scroll aimed at one of these moves nothing the user means: a tab or
+# toolbar does not scroll the page, and a text field scrolls its own text.
+# Such a target is redirected to the page centre instead.
+NON_SCROLL_ROLES = TEXT_ROLES | {"AXTab", "AXToolbar"}
 
 
 @dataclass
@@ -635,8 +645,18 @@ class LiveAgent:
         """Replace @"target" / @tN with coordinates. Returns (line, error)."""
         m_verb = _VERB.match(line)
         verb = VERB_ALIASES.get(m_verb.group(1).lower(), m_verb.group(1).lower()) if m_verb else ""
+        frame = self.s.ring.newest()
         resolved = line
-        if verb in REF_VERBS and REF.search(resolved):
+        # Coordinates this module chose itself (a bare scroll, a redirected
+        # scroll target, a resolved ref) are grounded; the raw-coordinate
+        # check below is for points the model wrote itself.
+        grounded_scroll = False
+        bare = _SCROLL_BARE.match(line.strip())
+        if bare and frame is not None:
+            dy = SCROLL_PX if bare.group(1).lower() == "down" else -SCROLL_PX
+            resolved = f"scroll {frame.width // 2} {frame.height // 2} 0 {dy}"
+            grounded_scroll = True
+        elif verb in REF_VERBS and REF.search(resolved):
             parts: list[str] = []
             pos = 0
             target_at = len(line) - len(line[m_verb.end() :].lstrip())
@@ -654,17 +674,24 @@ class LiveAgent:
                     f = self.refs.get(m.group(3))
                     if f is None:
                         return None, f"unknown ref {m.group(3)}"
+                if verb == "scroll":
+                    grounded_scroll = True
+                    if f.role in NON_SCROLL_ROLES and frame is not None:
+                        # The description matched the tab/toolbar/field, not
+                        # the page: scroll the page centre instead.
+                        parts.append(f"{frame.width // 2} {frame.height // 2}")
+                        pos = m.end()
+                        continue
                 parts.append(f"{f.x} {f.y}")
                 pos = m.end()
             parts.append(resolved[pos:])
             resolved = "".join(parts)
-        frame = self.s.ring.newest()
         p = parse_line(resolved, width=frame.width if frame else None, height=frame.height if frame else None)
         if isinstance(p, Rejected):
             return None, f"bad line {line!r}: {p.reason}"
         if p is None:
             return None, f"not a command: {line!r}"
-        if p.verb in POINTER:
+        if p.verb in POINTER and not (p.verb == "scroll" and grounded_scroll):
             pts = (
                 [(p.args["x1"], p.args["y1"]), (p.args["x2"], p.args["y2"])]
                 if p.verb == "drag"
@@ -708,6 +735,11 @@ class LiveAgent:
                     resolved, err = await self._resolve_line(line.strip())
                     if err:
                         return {"ok": False, "done": done, "error": err}
+                    # A scroll the client accepted can still move nothing
+                    # (the point is over a tab, or the page is at its end):
+                    # it counts only when the screen shows it, as an instant
+                    # scroll already requires (public #3026).
+                    scroll_seq = self.s.ring.seq if resolved.lower().startswith("scroll ") else None
                     out = await self.s.live_act([resolved])
                     status = out[-1] if out else "no result"
                     done.append(status)
@@ -716,6 +748,19 @@ class LiveAgent:
                         if act_denied(status):
                             self.denials += 1
                         return {"ok": False, "done": done, "error": status}
+                    if scroll_seq is not None and getattr(self.s, "mode", None) not in (None, "dry-run", "guide"):
+                        timeout = getattr(getattr(self.s, "cfg", None), "app_response_timeout_s", 1.5) or 1.5
+                        moved = await self.s.ring.wait_for(
+                            lambda f, after=scroll_seq: f.seq > after and f.changed, timeout=timeout
+                        )
+                        if moved is None:
+                            newest = self.s.ring.newest()
+                            error = (
+                                "scroll sent, but nothing on screen moved"
+                                if newest is not None and newest.seq > scroll_seq
+                                else "scroll sent, but no new screen frame came to check that anything moved"
+                            )
+                            return {"ok": False, "done": done, "error": error}
         return {"ok": True, "done": done}
 
     async def tool_draw(self, lines: list[str] | str = ()) -> dict:
