@@ -138,9 +138,10 @@ RAW_TOLERANCE_PX = 16
 SCROLL_PX = 600
 _SCROLL_BARE = re.compile(r"^(?:[-*•>]+\s*|\d+[.)]\s+|`+)?scroll\s+(down|up)$", re.I)
 # A scroll aimed at one of these moves nothing the user means: a tab or
-# toolbar does not scroll the page, and a text field scrolls its own text.
-# Such a target is redirected to the page centre instead.
-NON_SCROLL_ROLES = TEXT_ROLES | {"AXTab", "AXToolbar"}
+# toolbar does not scroll the page, and a single-line text field scrolls
+# its own text. Such a target is redirected to the page centre instead.
+# A text area scrolls, so it keeps its own point.
+NON_SCROLL_ROLES = (TEXT_ROLES - {"AXTextArea"}) | {"AXTab", "AXToolbar"}
 
 
 @dataclass
@@ -738,9 +739,15 @@ class LiveAgent:
                     # A scroll the client accepted can still move nothing
                     # (the point is over a tab, or the page is at its end):
                     # it counts only when the screen shows it, as an instant
-                    # scroll already requires (public #3026).
-                    scroll_seq = self.s.ring.seq if resolved.lower().startswith("scroll ") else None
+                    # scroll already requires (public #3026). The parsed
+                    # verb decides, so aliases and spacing agree.
+                    parsed = parse_line(resolved)
+                    is_scroll = isinstance(parsed, Command) and parsed.verb == "scroll"
                     out = await self.s.live_act([resolved])
+                    # Only frames captured after the input was posted
+                    # count: a changed frame from before the scroll, however
+                    # late it arrived, is not its result.
+                    scroll_seq = self.s.ring.seq if is_scroll else None
                     status = out[-1] if out else "no result"
                     done.append(status)
                     self.last_act_t = self.s.clock.now()

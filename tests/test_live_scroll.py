@@ -23,6 +23,7 @@ PAGE = [
     dict(role="AXTextField", title="Address", value="google.com/search?q=dog+leashes", x=100, y=50, w=600, h=30),
     dict(role="AXWebArea", title="dog leashes - Google Search", x=0, y=90, w=1280, h=700),
     dict(role="AXButton", title="Jev result 1", id="result-1", x=907, y=612, w=90, h=16),
+    dict(role="AXTextArea", title="Notes editor", x=100, y=200, w=400, h=200),
 ]
 
 
@@ -79,6 +80,9 @@ def test_scroll_target_that_resolves_to_the_tab_or_a_field_is_redirected_to_the_
             # A real page element keeps its own point.
             resolved, err = await a._resolve_line('scroll @"Jev result 1" 0 600')
             assert err is None and resolved == "scroll 952 620 0 600"
+            # A text area scrolls, so it keeps its own point too.
+            resolved, err = await a._resolve_line('scroll @"notes editor" 0 600')
+            assert err is None and resolved == "scroll 300 300 0 600"
         finally:
             await s.live_stop()
 
@@ -111,16 +115,49 @@ def _agent(mode, after):
     return agent
 
 
+def _after_act(frame):
+    """Push `frame` shortly after live_act returns: captured after the
+    input was posted, which is the only frame that can show its result."""
+
+    def after(ring):
+        async def push():
+            await asyncio.sleep(0.01)
+            ring.push(frame)
+
+        asyncio.get_running_loop().create_task(push())
+
+    return after
+
+
 def test_scroll_that_moves_the_screen_reports_success():
-    agent = _agent("drive", lambda ring: ring.push(Frame(b"", 1280, 831, 1.0, changed=True)))
+    agent = _agent("drive", _after_act(Frame(b"", 1280, 831, 1.0, changed=True)))
     result = asyncio.run(agent.tool_act(["scroll 640 415 0 600"]))
     assert result["ok"] is True
 
 
 def test_scroll_that_moves_nothing_is_an_error_not_a_success():
-    agent = _agent("drive", lambda ring: ring.push(Frame(b"", 1280, 831, 1.0, changed=False)))
+    agent = _agent("drive", _after_act(Frame(b"", 1280, 831, 1.0, changed=False)))
     result = asyncio.run(agent.tool_act(["scroll 640 415 0 600"]))
     assert result["ok"] is False and "nothing on screen moved" in result["error"]
+
+
+def test_changed_frame_from_before_the_scroll_does_not_count():
+    # Pushed while live_act runs, i.e. captured before the input was
+    # posted: however changed it is, it is not the scroll's result.
+    agent = _agent("drive", lambda ring: ring.push(Frame(b"", 1280, 831, 1.0, changed=True)))
+    result = asyncio.run(agent.tool_act(["scroll 640 415 0 600"]))
+    assert result["ok"] is False and "no new screen frame" in result["error"]
+
+
+def test_scroll_is_decided_by_the_parsed_verb_not_the_raw_text():
+    # Spacing the raw-text check would miss still counts as a scroll.
+    agent = _agent("drive", _after_act(Frame(b"", 1280, 831, 1.0, changed=True)))
+    result = asyncio.run(agent.tool_act(["  scroll   640 415 0 600"]))
+    assert result["ok"] is True
+    # A line that only mentions scrolling is not a scroll: no frame check.
+    agent = _agent("drive", lambda ring: None)
+    result = asyncio.run(agent.tool_act(['type "scroll down"']))
+    assert result["ok"] is True
 
 
 def test_scroll_with_no_new_frame_is_not_reported_as_done():
