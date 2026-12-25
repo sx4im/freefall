@@ -16,11 +16,20 @@ from io import BytesIO
 from PIL import Image
 
 from .. import draw, instant
+from ..act.events import sync_held
 from ..app_notes import AppNotes
 from ..audio import local_speech
 from ..audio.local_speech import LocalSpeechError, is_local
 from ..audio.early import EarlyTranscriber, early_enabled
-from ..audio.stt import AudioTooLong, MissingSTTKey, SpeechOff, make_stt, voice_stays_local
+from ..audio.stt import (
+    AudioTooLong,
+    LocalURLError,
+    MissingSTTKey,
+    SpeechOff,
+    make_stt,
+    setting_detail,
+    voice_stays_local,
+)
 from ..audio.utterance import clean_transcript, heard_speech, is_stop
 from ..brain import BrainConfig
 from ..brain.loop import REFUSED_STUCK
@@ -39,6 +48,8 @@ from ..safety import egress
 from ..safety.gate import TypedLine
 from ..tasks import TaskStore
 from ..tasks.routines import Recording
+from ..typed_text import remember as remember_typed
+from ..typed_text import scrub as scrub_typed
 from ..elements import ElementStore
 from ..types import Frame
 from .dispatch import DryRunOnly, MissingKey, SessionBrain, WireGate, WireSink, scripted
@@ -146,6 +157,27 @@ def _transcription_error(spec: str, exc: Exception) -> str:
     }.get(reason, "Transcription failed. Try typing.")
 
 
+class SpeechSetting(RuntimeError):
+    """The speech setting itself cannot work: a different recording changes
+    nothing, only a different setting (or URL) does.
+
+    `short` is the whole line the app's 40-character overlay shows (public
+    #544: a longer message is replaced by "I could not hear that", which hides
+    the cause); `detail` is the reason for brain.log, with the URL's
+    credentials, query and keys taken out (setting_detail)."""
+
+    def __init__(self, short: str, detail: str, key: tuple[str, str]):
+        super().__init__(detail)
+        self.short, self.detail, self.key = short, detail, key
+
+
+# What push to talk says when the setting is the problem. Each fits the
+# overlay (test_ptt_overlay_fits.py): the setting is the fix, so it is named.
+# Neither ever holds the URL: it may carry a password or a token.
+LOCAL_URL_SHORT = "Local speech URL must be 127.0.0.1."
+SETTING_SHORT = "Speech setting invalid. See Settings."
+
+
 class NoModel:
     """The planner stand-in for instant commands: they never call a model."""
 
@@ -168,8 +200,9 @@ def _point(value):
 
 
 def log(line: str) -> None:
-    """One line on stderr: the app keeps the brain's stderr as brain.log."""
-    print(line, file=sys.stderr, flush=True)
+    """One line on stderr: the app keeps the brain's stderr as brain.log.
+    Typed values print as their length and kind only."""
+    print(scrub_typed(line), file=sys.stderr, flush=True)
 
 
 def slow_local_hint(cfg, platform) -> str:
@@ -224,9 +257,10 @@ def failure_message(result) -> str:
             "(for example a system shortcut, which Background and Private mode never send)"
         )
     elif result.status == "stuck":
-        # The repeat guard's reason quotes the repeated lines, which can hold
+        # The repeat guard's error quotes the repeated lines, which can hold
         # text the model typed: never echoed to the overlay, History or log.
-        text = "Stopped: the same actions kept repeating without progress"
+        # Its stuck_reason is plain words with no typed text.
+        text = "Stopped: " + (getattr(result, "stuck_reason", "") or "the same actions kept repeating without progress")
     elif result.status == "stopped":
         text = "Task stopped" + (f": {result.summary}" if result.summary and result.summary != "stopped" else "")
     else:
@@ -314,6 +348,9 @@ class Session:
         # (audio/early.py); one per recording, handed to listen() at the end.
         # It only transcribes: nothing is planned or run before the release.
         self.early = None
+        # Set when the speech setting itself cannot work (Session.speech): the
+        # same reason is reported for every recording instead of rebuilding it.
+        self.speech_error: SpeechSetting | None = None
         self.warming = None  # the chosen provider getting ready (warm_provider)
         self.display = 0
         self.live = None
@@ -501,6 +538,9 @@ class Session:
             # Speech-to-text runs on this Mac (whisper-local): the app says
             # "your voice stays on this Mac" only when its brain reports this.
             voice_local=voice_stays_local(self.cfg),
+            # The app says that only the voice goes to a company when its
+            # brain reports this (public #2045).
+            screen_local=egress.screen_stays_local(self.cfg),
             **({"routines": True} if "routines" in self.capabilities else {}),
             **({"owner_proof": self.owner_proof} if self.owner_proof else {}),
         )
@@ -609,12 +649,36 @@ class Session:
             self.early.cancel()
             self.early = None
 
+    def speech(self):
+        """The speech-to-text this session records with.
+
+        A setting the brain cannot use raises SpeechSetting, which names the
+        setting in the overlay instead of a failed transcription (the reason
+        alone used to reach brain.log). It is remembered for that setting: it
+        is reported the same way for every recording, not rebuilt and
+        swallowed once per recording by feed_early."""
+        try:
+            raw_url = self.cfg.base_url_unchecked(split_spec(self.cfg.stt)[0])
+        except Exception:
+            raw_url = ""
+        key = (self.cfg.stt, raw_url)
+        if self.speech_error is not None and self.speech_error.key == key:
+            raise self.speech_error
+        self.speech_error = None
+        try:
+            return make_stt(self.cfg.stt, self.cfg)
+        except LocalURLError as exc:  # a local Whisper URL that is not loopback
+            self.speech_error = SpeechSetting(LOCAL_URL_SHORT, setting_detail(str(exc), raw_url), key)
+        except ValueError as exc:  # an unknown vendor, or an unusable base URL
+            self.speech_error = SpeechSetting(SETTING_SHORT, setting_detail(str(exc), raw_url), key)
+        raise self.speech_error
+
     def feed_early(self, payload):
         if self.early is None:
             try:
                 if not early_enabled(self.cfg):
                     return
-                self.early = EarlyTranscriber(make_stt(self.cfg.stt, self.cfg), 24000)
+                self.early = EarlyTranscriber(self.speech(), 24000)
             except Exception:
                 return  # a bad setting or STT: transcribe at release as before
         self.early.feed(payload, self.audio)
@@ -626,7 +690,7 @@ class Session:
         error tells the app (`speech_fallback`), which can use Apple's
         on-device speech. Nothing is sent anywhere on the fallback path."""
         try:
-            return await make_stt(self.cfg.stt, self.cfg).transcribe(pcm, 24000)
+            return await self.speech().transcribe(pcm, 24000)
         except AudioTooLong:
             raise
         except Exception as exc:
@@ -702,6 +766,12 @@ class Session:
                 f"That was {math.ceil(exc.seconds)} s of speech; {exc.vendor_label} transcribes at most "
                 f"{exc.limit_s:.0f} s at a time. Nothing was sent. Say it in shorter parts, or type it.",
             )
+        except SpeechSetting as exc:
+            # Nothing about the recording changes this: name the setting the
+            # user has to fix, and keep the (credential-free) reason for brain.log.
+            # This brain could not transcribe, so the app may still try its
+            # own on-device speech (speech_fallback), as for any refused setting.
+            await self.audio_error(exc.short, exc.detail, fallback=True)
         except LocalSpeechError as exc:
             await self.audio_error(_fit(str(exc), "Speech model not ready. See Settings."), exc.detail, fallback=True)
         except MissingKey as exc:
@@ -825,6 +895,10 @@ class Session:
                 # The same for the front app's bundle id: a report without
                 # it (another app in front in Private mode) is unknown.
                 self.state.pop("frontmost_bundle", None)
+                # And for a hold: the model reads the state as a hint, and a
+                # window that is back is not away any more.
+                self.state.pop("frames_held", None)
+                self.state.pop("frames_held_since", None)
                 self.state.update(d)
                 self.state_t = time.monotonic()
                 if "drive_consent" in d:
@@ -993,7 +1067,7 @@ class Session:
             except Exception:
                 decision = None  # no key yet: the gate's offline checker answers
         sink = WireSink(self, scripted=planning and scripted(provider or cfg.provider))
-        sink.held.keys = list(self.state.get("held", []))
+        sync_held(sink.held, self.state.get("held", []))
         guide = self.mode == "guide"
         b = SessionBrain(
             provider=model or get_provider(provider or cfg.provider, cfg),
@@ -1126,6 +1200,9 @@ class Session:
                 text, last_scroll=self.last_scroll, now=self.clock.now(), platform=self.platform, app=app
             )
             if intent is not None:
+                if intent.kind == "type":
+                    # "type hunter2": the task title holds the value; it is stored as its length.
+                    remember_typed(intent.text)
                 return self.start_instant(text, intent, mode, decider, user=user)
         self.require_key(provider or self.cfg.provider)
         # A scripted planner (fake:demo and friends) replays fixed clicks and
@@ -1247,7 +1324,11 @@ class Session:
                             if self.guard_tripped() or self.stopping:
                                 raise ValueError("capture stopped")
                             hint = routines.handoff(b, routine)
-                            b = self.planning = self.brain(planning=True)
+                            replayed, b = b, self.brain(planning=True)
+                            self.planning = b
+                            # What the routine sent still counts: the planner
+                            # asks before sending again (public #95).
+                            b.carry_sends(replayed)
                             b.hints.append(hint)
                             b.private_hints.append(hint)
                             result = await b.run(routine.request)
@@ -1331,6 +1412,26 @@ class Session:
         "unchecked": "scroll sent, but no new screen frame came to check that anything moved.",
     }
 
+    @staticmethod
+    def open_not_found_hint(intent) -> str | None:
+        """What to say instead when `open <name>` found no app or folder.
+
+        A public review said "open YouTube", meaning the website, and got
+        only "no app or folder by that name". The instant path still never
+        calls the planner here (the agreed rule for public #923): the
+        message says how to reach a website or the model instead. A link
+        that did not open, or a folder path, keeps the plain message. The
+        name appears once, so the message fits the 300-character error."""
+        name = intent.text
+        if intent.kind != "open" or not name or "://" in name or name.lower().startswith("mailto:"):
+            return None
+        if "/" in name or name.startswith("~"):
+            return None
+        return (
+            f"no app or folder is named “{name}”. For a website, say its address (“open example.com”); "
+            "for anything else, say it in more words so the model plans it"
+        )
+
     def start_instant(self, text, intent, mode=None, decider=None, user=False):
         """Run an instant command as a task of its own (src/freefall/instant.py)."""
         self.mode = mode or self.mode
@@ -1369,7 +1470,7 @@ class Session:
                     raise instant.InstantError("No screen frame yet: Freefall needs Screen Recording to act.")
                 lines = instant.plan(intent, frame.width, frame.height, self.pointer_px(frame))
                 await self.publish_tasks()
-                await b.raw(lines)
+                await b.raw(lines, untasked=False)
                 failed = [m for m in b.timings if m.extra.get("error") or m.extra.get("verdict") == "deny"]
                 ran = not failed and len(b.timings) >= len(lines)
                 # A scroll the client accepted can still move nothing (the
@@ -1398,7 +1499,9 @@ class Session:
                         else "stopped"
                     )
                 )
-                why = self.INSTANT_ERRORS.get(why.split(":")[0], why)
+                code = why.split(":")[0]
+                hint = self.open_not_found_hint(intent) if code == "open_not_found" else None
+                why = hint or self.INSTANT_ERRORS.get(code, why)
                 await self.emit("error", code="instant", message=f"“{t.title[:80]}” did not run: {why}"[:300])
             else:
                 status = "done"
@@ -1534,7 +1637,7 @@ class Session:
         if not self.turn_busy():
             await self.label("Listening")
 
-    async def live_stop(self, notify=True, *, disconnected=False):
+    async def live_stop(self, notify=True, *, disconnected=False, reason: str | None = None):
         agent, self.live = self.live, None
         if agent is None:
             return
@@ -1546,7 +1649,8 @@ class Session:
             # and may even have stopped or been refused already (public #1374):
             # then `self.live` is None again, but this old end is not news.
             if notify and self.live is None and self.live_starts == starts:
-                detail = {"error": "live session closed"} if disconnected else {}
+                why = reason or ("live session closed" if disconnected else "")
+                detail = {"error": why} if why else {}
                 await self.emit("live.state", on=False, provider=agent.backend.name, **detail)
 
     async def ax_query(self):
@@ -1677,14 +1781,18 @@ class Session:
                 # Live `task stop` tool runs this and must finish it).
                 tools = self.live.cancel_tools()
             self.fresh_after = self.clock.now()
-            for job in (self.transcription, self.job):
-                if job and not job.done() and job != asyncio.current_task():
-                    job.cancel()
-                    cancelled.append(job)
+            # Every job this session started, finished or not. A finished one
+            # is collected too: its exception is retrieved here, so a speech or
+            # planning failure that landed while the client was going away does
+            # not also leave "Task exception was never retrieved" in brain.log.
+            jobs = [job for job in (self.transcription, self.job) if job and job != asyncio.current_task()]
+            cancelled = [job for job in jobs if not job.done()]
+            for job in cancelled:
+                job.cancel()
             # Cancel all before waiting so the planner cannot send another
             # command while the speech recognizer closes, and a Live batch
             # has let go of the turn before the next request is accepted.
-            waits = [asyncio.gather(*cancelled, return_exceptions=True)]
+            waits = [asyncio.gather(*jobs, return_exceptions=True)]
             if tools:
                 # A cancelled Live tool lets go of the turn first, then sends
                 # its "stopped by the user" reply. A stalled provider socket can
@@ -1704,6 +1812,13 @@ class Session:
             await self.publish_tasks()
 
     async def close(self):
+        # A client that is gone will never answer. Anything still waiting on it
+        # (a command's acknowledgement, an element query, a confirmation) ends
+        # now instead of sitting out its timeout: 30 s for a command, and the
+        # run would then report an outcome it could have had at once.
+        for future in list(self.pending.values()):
+            if not future.done():
+                future.set_result(None)
         async with AsyncExitStack() as cleanup:
             if self.telemetry:
                 cleanup.callback(self.telemetry.close)
