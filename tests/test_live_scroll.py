@@ -14,6 +14,7 @@ from freefall.clock import SessionClock
 from freefall.config import Config
 from freefall.live.agent import LIVE_PROMPT, LiveAgent
 from freefall.live.fake import FakeLiveBackend
+from freefall.server.dispatch import SessionBrain
 from freefall.server.session import Session
 from freefall.types import Frame
 
@@ -89,13 +90,30 @@ def test_scroll_target_that_resolves_to_the_tab_or_a_field_is_redirected_to_the_
     asyncio.run(run())
 
 
-def _agent(mode, after):
-    """An agent whose scroll runs `after(ring)` instead of touching a screen."""
+def _agent(mode, after, posted_client_t=None):
+    """An agent whose scroll runs `after(ring)` instead of touching a screen.
+
+    The session's live_screen_moved is the real SessionBrain check, fed the
+    dispatch record live_act would leave: seq/change count from before the
+    input, the client's post time from its ack."""
     ring = FrameRing()
     ring.push(Frame(b"", 1280, 831, 0.0))
+    brain = object.__new__(SessionBrain)
+    brain.ring = ring
+    brain.cfg = SimpleNamespace(app_response_timeout_s=0.05)
+    brain._last_dispatch_t = None
+    brain._last_dispatch_client_t = None
+    brain._last_posted_client_t = None
+    brain._changes_at_mutation = None
+    brain._seq_at_mutation = None
 
     async def live_act(lines):
+        brain._seq_at_mutation = ring.seq
+        brain._changes_at_mutation = ring.changes
         after(ring)
+        brain._last_dispatch_t = 0.5
+        brain._last_dispatch_client_t = posted_client_t
+        brain._last_posted_client_t = posted_client_t
         return [lines[0] + " (ok)"]
 
     @contextmanager
@@ -106,6 +124,7 @@ def _agent(mode, after):
         ring=ring,
         clock=SessionClock(),
         live_act=live_act,
+        live_screen_moved=brain.screen_moved,
         live_turn=live_turn,
         mode=mode,
         cfg=SimpleNamespace(app_response_timeout_s=0.05),
@@ -141,12 +160,39 @@ def test_scroll_that_moves_nothing_is_an_error_not_a_success():
     assert result["ok"] is False and "nothing on screen moved" in result["error"]
 
 
-def test_changed_frame_from_before_the_scroll_does_not_count():
-    # Pushed while live_act runs, i.e. captured before the input was
-    # posted: however changed it is, it is not the scroll's result.
-    agent = _agent("drive", lambda ring: ring.push(Frame(b"", 1280, 831, 1.0, changed=True)))
+def test_late_frame_captured_before_the_scroll_does_not_count_as_moved():
+    # Captured at client t=10, before the input posted at t=20, but it only
+    # arrives after the ack: arrival order must not make it the result.
+    frame = Frame(b"", 1280, 831, 1.0, changed=True, meta={"captured": 10.0})
+    agent = _agent("drive", _after_act(frame), posted_client_t=20.0)
     result = asyncio.run(agent.tool_act(["scroll 640 415 0 600"]))
-    assert result["ok"] is False and "no new screen frame" in result["error"]
+    assert result["ok"] is False and "nothing on screen moved" in result["error"]
+
+
+def test_result_frame_that_arrives_before_the_ack_counts():
+    # Pushed while live_act runs, before the ack returns, but captured at
+    # client t=30, after the input posted at t=20: it can already be the
+    # scroll's result, so it counts.
+    frame = Frame(b"", 1280, 831, 1.0, changed=True, meta={"captured": 30.0})
+    agent = _agent("drive", lambda ring: ring.push(frame), posted_client_t=20.0)
+    result = asyncio.run(agent.tool_act(["scroll 640 415 0 600"]))
+    assert result["ok"] is True
+
+
+def test_model_written_raw_scroll_point_is_still_refused():
+    async def run():
+        s = _session()
+        await s.live_start()
+        try:
+            a = s.live
+            # The @ref is not the scroll point here: 500 300 is the model's
+            # own guess, so the raw-coordinate guard still refuses it.
+            resolved, err = await a._resolve_line('scroll 500 300 @"Jev result 1"')
+            assert resolved is None and "raw coordinates" in err
+        finally:
+            await s.live_stop()
+
+    asyncio.run(run())
 
 
 def test_scroll_is_decided_by_the_parsed_verb_not_the_raw_text():

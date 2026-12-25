@@ -675,7 +675,10 @@ class LiveAgent:
                     f = self.refs.get(m.group(3))
                     if f is None:
                         return None, f"unknown ref {m.group(3)}"
-                if verb == "scroll":
+                if verb == "scroll" and m.start() == target_at:
+                    # Only a point this module wrote itself is grounded: a
+                    # model-written "scroll 500 300 @x" keeps its raw point,
+                    # so the raw-coordinate guard below still refuses it.
                     grounded_scroll = True
                     if f.role in NON_SCROLL_ROLES and frame is not None:
                         # The description matched the tab/toolbar/field, not
@@ -744,10 +747,6 @@ class LiveAgent:
                     parsed = parse_line(resolved)
                     is_scroll = isinstance(parsed, Command) and parsed.verb == "scroll"
                     out = await self.s.live_act([resolved])
-                    # Only frames captured after the input was posted
-                    # count: a changed frame from before the scroll, however
-                    # late it arrived, is not its result.
-                    scroll_seq = self.s.ring.seq if is_scroll else None
                     status = out[-1] if out else "no result"
                     done.append(status)
                     self.last_act_t = self.s.clock.now()
@@ -755,16 +754,16 @@ class LiveAgent:
                         if act_denied(status):
                             self.denials += 1
                         return {"ok": False, "done": done, "error": status}
-                    if scroll_seq is not None and getattr(self.s, "mode", None) not in (None, "dry-run", "guide"):
-                        timeout = getattr(getattr(self.s, "cfg", None), "app_response_timeout_s", 1.5) or 1.5
-                        moved = await self.s.ring.wait_for(
-                            lambda f, after=scroll_seq: f.seq > after and f.changed, timeout=timeout
-                        )
-                        if moved is None:
-                            newest = self.s.ring.newest()
+                    if is_scroll and getattr(self.s, "mode", None) not in (None, "dry-run", "guide"):
+                        # The brain's own check, as an instant scroll uses:
+                        # frames are judged by when they were captured, so a
+                        # late pre-scroll frame does not count as moved and
+                        # a result frame that beat the ack does.
+                        moved = await self.s.live_screen_moved()
+                        if moved is not True:
                             error = (
                                 "scroll sent, but nothing on screen moved"
-                                if newest is not None and newest.seq > scroll_seq
+                                if moved is False
                                 else "scroll sent, but no new screen frame came to check that anything moved"
                             )
                             return {"ok": False, "done": done, "error": error}
