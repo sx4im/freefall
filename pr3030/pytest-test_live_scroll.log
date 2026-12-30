@@ -1,0 +1,24 @@
+$ git rev-parse HEAD
+cb49378658bab9ab0f098081e11a12515ccf35a3
+$ PYTHONPATH=src:tests python -m pytest -p no:cacheprovider -o addopts= -v tests/test_live_scroll.py
+============================= test session starts ==============================
+platform linux -- Python 3.12.3, pytest-9.2.0, pluggy-1.7.0 -- /tmp/ffvenv/bin/python
+rootdir: /tmp/ff3030
+configfile: pyproject.toml
+plugins: anyio-4.17.0
+collecting ... collected 11 items
+
+tests/test_live_scroll.py::test_prompt_teaches_bare_scroll_not_a_five_pixel_example PASSED [  9%]
+tests/test_live_scroll.py::test_bare_scroll_down_and_up_aim_at_the_page_centre PASSED [ 18%]
+tests/test_live_scroll.py::test_scroll_target_that_resolves_to_the_tab_or_a_field_is_redirected_to_the_page PASSED [ 27%]
+tests/test_live_scroll.py::test_scroll_that_moves_the_screen_reports_success PASSED [ 36%]
+tests/test_live_scroll.py::test_scroll_that_moves_nothing_is_an_error_not_a_success PASSED [ 45%]
+tests/test_live_scroll.py::test_late_frame_captured_before_the_scroll_does_not_count_as_moved PASSED [ 54%]
+tests/test_live_scroll.py::test_result_frame_that_arrives_before_the_ack_counts PASSED [ 63%]
+tests/test_live_scroll.py::test_model_written_raw_scroll_point_is_still_refused PASSED [ 72%]
+tests/test_live_scroll.py::test_scroll_is_decided_by_the_parsed_verb_not_the_raw_text PASSED [ 81%]
+tests/test_live_scroll.py::test_scroll_with_no_new_frame_is_not_reported_as_done PASSED [ 90%]
+tests/test_live_scroll.py::test_dry_run_scroll_is_not_checked_against_the_screen PASSED [100%]
+
+============================== 11 passed in 0.82s ==============================
+exit=0

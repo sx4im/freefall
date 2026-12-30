@@ -1,0 +1,63 @@
+##### BEFORE: new regression test alone on upstream main code #####
+(only tests/test_background_recovery.py taken from the PR; src/ is main)
+$ timeout 120 /home/hatch/workspace/freefall-evidence/scratch/venv/bin/python -m pytest -p no:cacheprovider -o addopts= tests/test_background_recovery.py::test_linux_background_hint_and_elements_only_refusal_recovers
+============================= test session starts ==============================
+platform linux -- Python 3.12.3, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/hatch/workspace/freefall-evidence/scratch/wt-main
+configfile: pyproject.toml
+plugins: anyio-4.16.0
+collected 0 items / 1 error
+
+==================================== ERRORS ====================================
+______________ ERROR collecting tests/test_background_recovery.py ______________
+ImportError while importing test module '/home/hatch/workspace/freefall-evidence/scratch/wt-main/tests/test_background_recovery.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_background_recovery.py:20: in <module>
+    from freefall.brain.prompt import BACKGROUND_HINT, LINUX_BACKGROUND_HINT, system_prompt
+E   ImportError: cannot import name 'LINUX_BACKGROUND_HINT' from 'freefall.brain.prompt' (/home/hatch/workspace/freefall-evidence/scratch/wt-main/src/freefall/brain/prompt.py)
+=========================== short test summary info ============================
+ERROR tests/test_background_recovery.py
+=============================== 1 error in 0.24s ===============================
+ERROR: found no collectors for /home/hatch/workspace/freefall-evidence/scratch/wt-main/tests/test_background_recovery.py::test_linux_background_hint_and_elements_only_refusal_recovers
+
+[exit=4]
+
+##### AFTER: full tests/test_background_recovery.py on PR #2117 head #####
+$ timeout 600 /home/hatch/workspace/freefall-evidence/scratch/venv/bin/python -m pytest -p no:cacheprovider -o addopts= tests/test_background_recovery.py
+============================= test session starts ==============================
+platform linux -- Python 3.12.3, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/hatch/workspace/freefall-evidence/scratch/wt-2117
+configfile: pyproject.toml
+plugins: anyio-4.16.0
+collected 21 items
+
+tests/test_background_recovery.py .....................                  [100%]
+
+============================== 21 passed in 9.87s ==============================
+[exit=0]
+
+##### Adjacent files on PR #2117 head #####
+test_background_open_note.py
+test_background_recovery.py
+test_commands.py
+test_issue86_background_done.py
+test_no_such_command.py
+test_unacknowledged_command.py
+test_windows_background_chords.py
+$ pytest tests/test_background_open_note.py tests/test_issue86_background_done.py tests/test_windows_background_chords.py
+tests/test_background_open_note.py .....                                 [ 15%]
+tests/test_issue86_background_done.py ..................                 [ 69%]
+tests/test_windows_background_chords.py ..........                       [100%]
+
+============================== 33 passed in 8.84s ==============================
+[exit=0]
+$ pytest tests/test_commands.py
+
+tests/test_commands.py ...........                                       [100%]
+
+============================== 11 passed in 0.64s ==============================
+[exit=0]

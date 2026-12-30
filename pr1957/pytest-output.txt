@@ -1,0 +1,12 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.3, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/hatch/workspace/.ff-scratch/pr1957
+configfile: pyproject.toml
+plugins: anyio-4.16.0
+collected 23 items
+
+tests/test_bench_client.py ..                                            [  8%]
+tests/test_bench_live.py ..................                              [ 86%]
+tests/test_windows_control.py ..s                                        [100%]
+
+======================== 22 passed, 1 skipped in 1.36s =========================

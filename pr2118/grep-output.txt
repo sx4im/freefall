@@ -1,0 +1,19 @@
+HOME=/root  ROOT=/home/builder/freefall
+
+== sample files ==
+sample/usr/bin/freefall-linux:atspi path: /org/a11y/atspi/accessible/root
+sample/site-packages/freefall/__init__.py:clean module, no build paths
+sample/site-packages/freefall/leaked.py:leaked: /root/.cargo/registry/src/index.crates.io-abc
+sample/site-packages/freefall/checkout.py:checkout: /home/builder/freefall/clients
+
+== BEFORE (main): grep -rlF -e "$HOME" -e "$ROOT" ==
+sample/usr/bin/freefall-linux
+sample/site-packages/freefall/leaked.py
+sample/site-packages/freefall/checkout.py
+-> step 5 would FAIL the build (false positive: AT-SPI .../root)
+
+== AFTER (PR #2118): grep -rlF -e "${HOME%/}/" -e "$ROOT" ==
+sample/site-packages/freefall/leaked.py
+sample/site-packages/freefall/checkout.py
+-> real leaks still caught (/root/.cargo/... and bare $ROOT),
+   AT-SPI false positive gone

@@ -1,0 +1,12 @@
+$ grep -n "subprocess.run" src/freefall/bench_live.py   # upstream main
+99:    subprocess.run(["say", "-o", str(aiff), text], check=True)
+100:    subprocess.run(["afconvert", "-f", "WAVE", "-d", f"LEI16@{WIRE_RATE}", "-c", "1", str(aiff), str(out)], check=True)
+238:        subprocess.run(["pkill", "-x", "FixtureApp"], check=False)
+240:        subprocess.run(["open", "-g", "-n", str(self.fixture)], check=True)
+697:        subprocess.run(["pkill", "-x", "FixtureApp"], check=False)
+62:def _write_private(path: Path, text: str) -> None:
+311:            path.unlink(missing_ok=True)
+321:        _write_private(path, json.dumps({"port": server.sockets[0].getsockname()[1], "token": hub.control_token}))
+335:    _write_private(token_path, hub.control_token + "\n")
+339:        token_path.unlink(missing_ok=True)
+344:        token_path.unlink(missing_ok=True)

@@ -1,0 +1,20 @@
+$ PYTHONPATH=src:tests python demo_driver.py   # PR #3030 fixtures, synthetic page/frames
+Prompt teaches bare scroll, no 5px example:
+  'scroll down' in prompt: True
+  'scroll up'   in prompt: True
+  '0 5'         in prompt: False
+
+Resolve (page centre is 640 415 on the 1280x831 fixture frame):
+  'scroll down'                              -> 'scroll 640 415 0 600'  err=None
+  'scroll up'                                -> 'scroll 640 415 0 -600'  err=None
+  'scroll @"dog leashes page" 0 600'         -> 'scroll 640 415 0 600'  err=None
+  'scroll @"address field" 0 600'            -> 'scroll 640 415 0 600'  err=None
+  'scroll @"Jev result 1" 0 600'             -> 'scroll 952 620 0 600'  err=None
+  'scroll @"notes editor" 0 600'             -> 'scroll 300 300 0 600'  err=None
+
+tool_act outcome by what the screen did:
+  changed frame after scroll       -> ok=True  
+  unchanged frame after scroll     -> ok=False  scroll sent, but nothing on screen moved
+  no new frame at all              -> ok=False  scroll sent, but no new screen frame came to check that anything moved
+  dry-run, no frame check          -> ok=True  
+exit=0

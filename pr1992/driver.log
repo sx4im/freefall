@@ -1,0 +1,46 @@
+freefall PR #1992 evidence run 2026-12-30T04:35:08Z
+upstream main: 07f946267b24154658c5506bef07ae13e83a074e
+PR head:       9b0d1bb9a9f92d23984df796b9120e058d41a345
+
+##### BEFORE: driver on upstream main #####
+$ timeout 60 /home/hatch/workspace/freefall-evidence/scratch/venv/bin/python pr1992/demo_driver.py upstream main 07f94626
+=== #1992 demo on upstream main 07f94626 ===
+Linux Background session, user says: type hello
+task 1940031510100001 active origin=user
+  [client] task state: active
+  [client] label: Working
+  [client] command line: type "hello"
+  [linux client] REFUSES pointer/key line in Background:
+    bad_command: background mode on Linux acts on elements only
+task 1940031510100001 stopped: Command did not run
+task 1940031510100001 stopped origin=user
+  [client] error (instant): “type hello” did not run: bad_command: background mode on Linux acts on elements only (press #N, type #N, focus #N); pointer and keys need drive mode
+  [client] task state: stopped
+  [client] label: Listening
+RESULT: instant line refused, planner built/called: []
+RESULT: BUG REPRODUCED - 'type hello' never reached the planner
+[exit=0]
+
+##### AFTER: driver on PR #1992 head #####
+$ timeout 60 /home/hatch/workspace/freefall-evidence/scratch/venv/bin/python pr1992/demo_driver.py PR #1992 head 9b0d1bb9
+=== #1992 demo on PR #1992 head 9b0d1bb9 ===
+Linux Background session, user says: type hello
+  [planner] called; writing: done "ok"
+  [client] task state: active
+  [client] label: Thinking
+  [client] label: Working
+  [client] command line: done "ok"
+  [client] task state: done
+  [client] label: Listening
+RESULT: planner built/called: ['built:openai:gpt-6-luna']
+RESULT: 'type hello' went to the planner, task finished cleanly
+
+Same session, user says: open Nonexistent App (open stays instant)
+  [client] task state: active
+  [client] label: Working
+  [client] command line: open "Nonexistent"
+  [client] error (instant): “open Nonexistent App” did not run: no app or folder by that name
+  [client] task state: stopped
+  [client] label: Listening
+RESULT: open kept its instant path (no planner call for it)
+[exit=0]

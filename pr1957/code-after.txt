@@ -1,0 +1,12 @@
+$ grep -nE "await _run|to_thread" src/freefall/bench_live.py src/freefall/server/__init__.py
+# PR #1957 head 65b7d351
+src/freefall/bench_live.py:96:async def _run(*args: str, check: bool = False) -> None:
+src/freefall/bench_live.py:245:        await _run("pkill", "-x", "FixtureApp")
+src/freefall/bench_live.py:247:        await _run("open", "-g", "-n", str(self.fixture), check=True)
+src/freefall/bench_live.py:280:            fh = startup.enter_context(await asyncio.to_thread(log_path.open, "w", encoding="utf-8"))
+src/freefall/bench_live.py:302:        log = await asyncio.to_thread(log_path.read_text, encoding="utf-8", errors="replace")
+src/freefall/bench_live.py:655:    wav = Path(args.wav) if args.wav else await asyncio.to_thread(make_wav, REQUEST, out_dir / "request.wav")
+src/freefall/bench_live.py:705:        await _run("pkill", "-x", "FixtureApp")
+src/freefall/server/__init__.py:306:            await asyncio.to_thread(path.unlink, missing_ok=True)
+src/freefall/server/__init__.py:316:        await asyncio.to_thread(
+src/freefall/server/__init__.py:334:    await asyncio.to_thread(_write_private, token_path, hub.control_token + "\n")

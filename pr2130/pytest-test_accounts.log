@@ -1,0 +1,21 @@
+$ git rev-parse HEAD
+f9c3b438cbcdfd4d5b74aacf3b7ce6a90bfcfa85
+$ PYTHONPATH=src:tests python -m pytest -p no:cacheprovider -o addopts= -v tests/test_accounts.py
+============================= test session starts ==============================
+platform linux -- Python 3.12.3, pytest-9.2.0, pluggy-1.7.0 -- /tmp/ffvenv/bin/python
+rootdir: /tmp/ff2130
+configfile: pyproject.toml
+plugins: anyio-4.17.0
+collecting ... collected 8 items
+
+tests/test_accounts.py::test_signed_in_signed_out_and_missing PASSED     [ 12%]
+tests/test_accounts.py::test_missing_cli PASSED                          [ 25%]
+tests/test_accounts.py::test_every_status_command PASSED                 [ 37%]
+tests/test_accounts.py::test_a_hanging_cli_times_out_without_holding_up_the_others PASSED [ 50%]
+tests/test_accounts.py::test_the_child_gets_no_keys PASSED               [ 62%]
+tests/test_accounts.py::test_an_untrusted_cli_is_never_run PASSED        [ 75%]
+tests/test_accounts.py::test_classify_keeps_a_category_only PASSED       [ 87%]
+tests/test_accounts.py::test_doctor_lines_come_from_detect_only PASSED   [100%]
+
+============================== 8 passed in 4.42s ===============================
+exit=0

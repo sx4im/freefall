@@ -1,0 +1,42 @@
+freefall PR #2117 evidence run 2026-12-30T04:35:35Z
+upstream main: 07f946267b24154658c5506bef07ae13e83a074e
+PR head:       632086e75fa4ef1d5c1cad3fdb1db3eb02aa9472
+
+##### BEFORE: driver on upstream main #####
+$ timeout 60 /home/hatch/workspace/freefall-evidence/scratch/venv/bin/python pr2117/demo_driver.py upstream main 07f94626
+=== #2117 demo on upstream main 07f94626 ===
+Linux Background session, user says: go to youtube and search for test
+(scripted planner first writes a click, as in #2113)
+task 669334364000001 active origin=user
+  [planner] turn 1 writes: click 10 10
+  [client] task state: active
+  [client] command line: click 10 10
+  [planner turn 1 context] (no Linux background guidance)
+  [linux client] REFUSES: bad_command: background mode on Linux acts on elements only (press #N, type #N, focus #N); pointer and keys need drive mode
+task 669334364000001 stopped: Task stopped: click 10 10 did not run: bad_command: background mode on Linux acts on elements only (press #N, type #N, focus #N); pointer and keys need drive mode
+task 669334364000001 stopped origin=user
+  [client] error (stopped): Task stopped: click 10 10 did not run: bad_command: background mode on Linux acts on elements only (press #N, type #N, focus #N); pointer and keys need drive mode
+  [client] task state: stopped
+RESULT: planner turns: 1, session stopped: True
+RESULT: BUG REPRODUCED - one refusal stopped the task
+[exit=0]
+
+##### AFTER: driver on PR #2117 head #####
+$ timeout 60 /home/hatch/workspace/freefall-evidence/scratch/venv/bin/python pr2117/demo_driver.py PR #2117 head 632086e7
+=== #2117 demo on PR #2117 head 632086e7 ===
+Linux Background session, user says: go to youtube and search for test
+(scripted planner first writes a click, as in #2113)
+task 3273067729100001 active origin=user
+  [planner] turn 1 writes: click 10 10
+  [client] task state: active
+  [client] command line: click 10 10
+  [planner turn 1 context] ...odifiers: none Confirmed commands: none Mode: background on Linux. You act inside app windows while the user keeps their own pointer and keyboard focus, and only element commands reach the app: press #N and type #N from this turn's element list. Clicks, coordinates, focus and key presses (including press return) are refused in this mode; they need Drive mode. If a page needs a key no element can send, such as an addr...
+  [linux client] REFUSES: bad_command: background mode on Linux acts on elements only (press #N, type #N, focus #N); pointer and keys need drive mode
+  [planner] turn 2 writes: done "typed"
+  [client] command line: done "typed"
+  [planner turn 2 feedback] ... and keys need drive mode | click 10 10 did not run (bad_command): background mode on Linux acts on elements only. Use press #N or type #N from this turn's element list; clicks, coordinates, focus and key presses (including press return) are refused here and need Drive mode. If the page needs a key no element can send, say so with say. | Your last line was rejected and did not run; re-check the screen before acting. ...
+task 3273067729100001 done origin=user
+  [client] task state: done
+RESULT: planner turns: 2, session stopped: False
+RESULT: refusal became feedback, planner retried, task finished
+[exit=0]

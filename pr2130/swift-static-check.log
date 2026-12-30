@@ -1,0 +1,17 @@
+Static check only - Swift NOT compiled or run (no toolchain, Linux VM)
+
+$ grep -n "aBrokenCodexIsSkippedForTheNextCandidate|aSlowCodexIsSkippedForTheNextCandidate" app/Tests/FreefallCoreTests/*.swift
+/tmp/ff2130/app/Tests/FreefallCoreTests/ChatGPTPlanTests.swift:36:    @Test func aBrokenCodexIsSkippedForTheNextCandidate() {
+/tmp/ff2130/app/Tests/FreefallCoreTests/AgentAccountsTests.swift:52:    @Test func aSlowCodexIsSkippedForTheNextCandidate() throws {
+
+$ grep -rn "ChatGPT.app/Contents/Resources/codex-cli" app/Sources/
+/tmp/ff2130/app/Sources/FreefallCore/ChatGPTPlan.swift:89:            + ["/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin"]
+
+$ grep -n "codexRuns|runs:" app/Sources/FreefallCore/*.swift app/Sources/FreefallApp/ChatGPTPlanOption.swift
+/tmp/ff2130/app/Sources/FreefallCore/AgentAccounts.swift:236:                            isTrusted: (String) -> Bool, runs: (String) -> Bool = { _ in true }) -> String? {
+/tmp/ff2130/app/Sources/FreefallCore/AgentAccounts.swift:253:    public static func codexRuns(_ exe: String, env: [String: String], home: String, nvmBins: [String],
+/tmp/ff2130/app/Sources/FreefallCore/AgentAccounts.swift:270:                             runs: { cli != .codex || codexRuns($0, env: env, home: home, nvmBins: nvmBins, timeout: timeout) })
+/tmp/ff2130/app/Sources/FreefallCore/ChatGPTPlan.swift:110:                            isTrusted: (String) -> Bool, runs: (String) -> Bool = { _ in true }) -> String? {
+/tmp/ff2130/app/Sources/FreefallApp/ChatGPTPlanOption.swift:6:/// The trusted `codex` and how it runs: trimmed environment, home folder.
+/tmp/ff2130/app/Sources/FreefallApp/ChatGPTPlanOption.swift:97:                                           runs: { AgentAccounts.codexRuns($0, env: env, home: home, nvmBins: nvm) })
+/tmp/ff2130/app/Sources/FreefallApp/ChatGPTPlanOption.swift:366:/// `codex login`'s output while it runs: the last 8 KB, searched for the

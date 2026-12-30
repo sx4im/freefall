@@ -1,0 +1,24 @@
+$ PYTHONPATH=src:tests python demo_driver.py   # Linux, Python side only
+Candidate folders under the throwaway home, in search order:
+   $HOME/.local/bin
+   $HOME/.npm-global/bin
+   $HOME/.bun/bin
+   $HOME/.volta/bin
+   $HOME/.cargo/bin
+   $HOME/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin
+
+find_codex picks:
+   $HOME/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex
+  (broken $HOME/.local/bin/codex skipped, ChatGPT app one chosen)
+
+accounts.detect for codex: {'codex': 'signed-in'}
+  (signed-in, not the signed-out a broken first pick used to give)
+
+Swift side (the actual remaining PR diff) was NOT run:
+  no swiftc/swift/xcodebuild on this Linux VM, and no Mac available.
+exit=0
+
+$ command -v swiftc swift xcodebuild
+(none found - Swift cannot build on this Linux VM)
+$ uname -srm
+Linux 7.0.0-58-generic x86_64

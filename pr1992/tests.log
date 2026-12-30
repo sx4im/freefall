@@ -1,0 +1,171 @@
+##### BEFORE: new regression test alone on upstream main code #####
+(only tests/test_instant.py taken from the PR; src/ is main)
+$ timeout 120 /home/hatch/workspace/freefall-evidence/scratch/venv/bin/python -m pytest -p no:cacheprovider -o addopts= tests/test_instant.py::test_linux_background_instant_commands_go_to_the_planner
+============================= test session starts ==============================
+platform linux -- Python 3.12.3, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/hatch/workspace/freefall-evidence/scratch/wt-main
+configfile: pyproject.toml
+plugins: anyio-4.16.0
+collected 1 item
+
+tests/test_instant.py F                                                  [100%]
+
+=================================== FAILURES ===================================
+___________ test_linux_background_instant_commands_go_to_the_planner ___________
+
+ws = <websockets.asyncio.client.ClientConnection object at 0x7da0bc83b440>
+kind = 'computer.label.updated', fields = {'label': 'Thinking'}
+
+    async def until(ws, kind, **fields):
+        async with asyncio.timeout(3):
+            while True:
+>               event = json.loads(await ws.recv())
+                                   ^^^^^^^^^^^^^^^
+
+tests/test_instant.py:252: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+../venv/lib/python3.12/site-packages/websockets/asyncio/connection.py:303: in recv
+    return await self.recv_messages.get(decode)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+../venv/lib/python3.12/site-packages/websockets/asyncio/messages.py:159: in get
+    frame = await self.frames.get(not self.closed)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <websockets.asyncio.messages.SimpleQueue object at 0x7da0bc83b5c0>
+block = True
+
+    async def get(self, block: bool = True) -> T:
+        """Remove and return an item from the queue, waiting if necessary."""
+        if not self.queue:
+            if not block:
+                raise EOFError("stream of frames ended")
+            assert self.get_waiter is None, "cannot call get() concurrently"
+            self.get_waiter = self.loop.create_future()
+            try:
+>               await self.get_waiter
+E               asyncio.exceptions.CancelledError
+
+../venv/lib/python3.12/site-packages/websockets/asyncio/messages.py:51: CancelledError
+
+The above exception was the direct cause of the following exception:
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7da0bd24d6d0>
+
+    def test_linux_background_instant_commands_go_to_the_planner(monkeypatch):
+        # Linux Background refuses pointer/key lines, so "type hello" must reach
+        # the planner (which can use type #N), not the instant path. `open`
+        # stays instant: the client answers it itself.
+        as_brain_host(monkeypatch, "linux")
+        built = []
+    
+        class Planner:
+            name = "fake:test"
+            timing = None
+    
+            async def stream(self, *a, **kw):
+                yield 'done "ok"\n'
+    
+        def provider(*args, **kwargs):
+            built.append(args[0])
+            return Planner()
+    
+        monkeypatch.setattr("freefall.server.session.get_provider", provider)
+        monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+        typed_text.forget_all()
+    
+        async def run():
+            async with client("background", platform="linux", decider="fake") as (ws, s):
+                await send(ws, "input.text.append", text="type hello")
+                await until(ws, "computer.label.updated", label="Thinking")
+                c = (await until(ws, "computer.commands"))["cmds"][0]
+                assert c["line"] == 'done "ok"'
+                await ack(ws, c)
+                await asyncio.wait_for(s.job, 3)
+                # The planner path still remembers the typed value, so logs keep
+                # only its length (typed text is never stored).
+                assert typed_text.scrub("hello") == "[typed 5 chars: text]"
+    
+                await send(ws, "input.text.append", text="open Nonexistent App")
+                c = (await until(ws, "computer.commands"))["cmds"][0]
+                assert c["line"] == 'open "Nonexistent"'
+                await ack(ws, c, ok=False, error="open_not_found")
+                assert "no app or folder" in (await until(ws, "error", code="instant"))["message"]
+                await asyncio.wait_for(s.job, 3)
+    
+>       asyncio.run(run())
+
+tests/test_instant.py:621: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+/usr/lib/python3.12/asyncio/runners.py:194: in run
+    return runner.run(main)
+           ^^^^^^^^^^^^^^^^
+/usr/lib/python3.12/asyncio/runners.py:118: in run
+    return self._loop.run_until_complete(task)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/usr/lib/python3.12/asyncio/base_events.py:687: in run_until_complete
+    return future.result()
+           ^^^^^^^^^^^^^^^
+tests/test_instant.py:605: in run
+    await until(ws, "computer.label.updated", label="Thinking")
+tests/test_instant.py:250: in until
+    async with asyncio.timeout(3):
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <Timeout [expired]>
+exc_type = <class 'asyncio.exceptions.CancelledError'>
+exc_val = CancelledError(), exc_tb = <traceback object at 0x7da0bc4ee080>
+
+    async def __aexit__(
+        self,
+        exc_type: Optional[Type[BaseException]],
+        exc_val: Optional[BaseException],
+        exc_tb: Optional[TracebackType],
+    ) -> Optional[bool]:
+        assert self._state in (_State.ENTERED, _State.EXPIRING)
+    
+        if self._timeout_handler is not None:
+            self._timeout_handler.cancel()
+            self._timeout_handler = None
+    
+        if self._state is _State.EXPIRING:
+            self._state = _State.EXPIRED
+    
+            if self._task.uncancel() <= self._cancelling and exc_type is exceptions.CancelledError:
+                # Since there are no new cancel requests, we're
+                # handling this.
+>               raise TimeoutError from exc_val
+E               TimeoutError
+
+/usr/lib/python3.12/asyncio/timeouts.py:115: TimeoutError
+----------------------------- Captured stderr call -----------------------------
+task 2530287575400001 active origin=user
+task 2530287575400001 stopped: The session closed
+=========================== short test summary info ============================
+FAILED tests/test_instant.py::test_linux_background_instant_commands_go_to_the_planner
+============================== 1 failed in 3.90s ===============================
+[exit=1]
+
+##### AFTER: full tests/test_instant.py on PR #1992 head #####
+$ timeout 600 /home/hatch/workspace/freefall-evidence/scratch/venv/bin/python -m pytest -p no:cacheprovider -o addopts= tests/test_instant.py
+============================= test session starts ==============================
+platform linux -- Python 3.12.3, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/hatch/workspace/freefall-evidence/scratch/wt-1992
+configfile: pyproject.toml
+plugins: anyio-4.16.0
+collected 86 items
+
+tests/test_instant.py .................................................. [ 58%]
+....................................                                     [100%]
+
+============================== 86 passed in 2.40s ==============================
+[exit=0]
+
+##### Adjacent files on PR #1992 head #####
+$ pytest tests/test_instant_browser_only.py tests/test_instant_shortcuts.py tests/test_background_open_note.py
+tests/test_instant_shortcuts.py ........................................ [ 87%]
+............                                                             [ 96%]
+tests/test_background_open_note.py .....                                 [100%]
+
+============================= 140 passed in 4.23s ==============================
+[exit=0]
